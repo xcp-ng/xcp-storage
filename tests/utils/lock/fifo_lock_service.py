@@ -23,6 +23,7 @@ import pytest
 
 from tests import PROJECT_DAEMONS_DIR_PATH, PROJECT_PATH
 from xcp_storage.utils.contextlib import scoped_factory
+from xcp_storage.utils.file import create_temporary_directory
 from xcp_storage.utils.lock.fifo import (
     _LOCK_DAEMON_NAME,
     _LOCK_SERVICE_NAME_FORMAT,
@@ -167,13 +168,15 @@ def fifo_lock_daemon_exec_path(project_build_path: Path) -> Path:
     return project_build_path / FIFO_LOCK_DAEMON_DIR_PATH.relative_to(PROJECT_PATH) / _LOCK_DAEMON_NAME
 
 @pytest.fixture
-def fifo_locks_dir_path(tmp_path: Path, mock_fifo_lock_start_service: MagicMock) -> Iterator[Path]: # noqa: ARG001
+def fifo_locks_dir_path(mock_fifo_lock_start_service: MagicMock) -> Iterator[Path]: # noqa: ARG001
     """
     Used to create the socket FIFO locks in a temporary directory.
     """
 
-    with patched_fifo_locks_dir(tmp_path):
-        yield tmp_path
+    # `tmp_path` cannot be used because it's too long for UNIX sockets (it contains test name).
+    # Instead we use a temporary directory as path.
+    with create_temporary_directory() as tmp_dir_path, patched_fifo_locks_dir(tmp_dir_path):
+        yield tmp_dir_path
 
 @pytest.fixture
 def mock_fifo_lock_start_service() -> Iterator[MagicMock]:
