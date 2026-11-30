@@ -38,6 +38,7 @@ from tests.backends.drbd import (
     TEST_DRBD_SECONDARY_NODE_ADDRESS,
     TEST_DRBD_SECONDARY_NODE_NAME,
 )
+from tests.utils.exception import create_os_error
 from xcp_storage.backends.drbd import (
     _DRBDSETUP_TIMEOUT,
     _EXEC_PATH_DRBDSETUP,
@@ -85,11 +86,8 @@ def mock_get_process_cmdline() -> Iterator[MagicMock]:
 
 @pytest.fixture
 def drbdsetup_not_found_error(mock_run_command: MagicMock) -> CommandError:
-    error = _create_failed_command_error(
-        [_EXEC_PATH_DRBDSETUP],
-        FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), _EXEC_PATH_DRBDSETUP),
-        action="run"
-    )
+    error = _create_failed_command_error([_EXEC_PATH_DRBDSETUP], action="run")
+    error.__cause__ = create_os_error(errno.ENOENT, _EXEC_PATH_DRBDSETUP)
     mock_run_command.side_effect = error
     return error
 

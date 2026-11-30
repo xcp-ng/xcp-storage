@@ -119,10 +119,12 @@ class TestRunCommandWithTimeout:
     TIMEOUT: Final = 0.2
 
     def test_timeout(self) -> None:
-        with raises_exactly(CommandTimeoutError, "Command execution error.") as exc_info:
+        with raises_exactly(
+            CommandTimeoutError, f"Command `sleep` did not end within {self.TIMEOUT} second(s)."
+        ) as exc_info:
             run_command(["/usr/bin/sleep", "10"], timeout=self.TIMEOUT)
-        assert exc_info.value.code is None
-        assert exc_info.value.reason == f"Command did not end within {self.TIMEOUT} second(s)."
+        assert (exc_info.value.code, exc_info.value.reason) == (None, "")
+        assert exc_info.value.__cause__ is None
 
     def test_success_within_timeout(self) -> None:
         assert run_command([EXEC_PATH_ECHO, "hello"], timeout=10.0) == "hello\n"
@@ -165,21 +167,20 @@ class TestStartCommand:
     def test_unexpected_ret_code(self, caplog: pytest.LogCaptureFixture) -> None:
         args = [EXEC_PATH_SH, "-c", "printf boom >&2; exit 3"]
         with start_command(args, expected_ret_code=0) as process, \
-                raises_exactly(CommandError, "Command execution error.") as exc_info:
+                raises_exactly(CommandError, "Command `sh` failed (exit code 3): `boom`.") as exc_info:
             process.get_result()
-        assert (exc_info.value.code, exc_info.value.reason) == (3, "boom")
+        assert (exc_info.value.code, exc_info.value.cmd, exc_info.value.reason) == (3, "sh", "boom")
         assert f"Command `{' '.join(args)}` exited with code 3: `boom`." in caplog.text
 
     def test_start_failure(self, tmp_path: Path) -> None:
         exec_path = tmp_path / "missing"
-        with raises_exactly(CommandError, "Command execution error.") as exc_info:
+        with raises_exactly(CommandError, f"Failed to run command `{exec_path.name}`.") as exc_info:
             start_command([str(exec_path)])
 
-        assert exc_info.value.code is None
+        assert (exc_info.value.code, exc_info.value.reason) == (None, "")
         cause = exc_info.value.__cause__
         assert isinstance(cause, FileNotFoundError)
         assert cause.filename == str(exec_path)
-        assert exc_info.value.reason == f"Failed to run command: `{cause}`."
 
     def test_kill(self) -> None:
         with start_command(self.SLOW_COMMAND) as process:
@@ -187,10 +188,9 @@ class TestStartCommand:
             process.kill()
             assert process._process.returncode is not None # noqa: SLF001
             assert process.wait()
-            with raises_exactly(CommandError, "Command execution error.") as exc_info:
+            with raises_exactly(CommandError, "Command `sh` was killed.") as exc_info:
                 process.get_result()
-        assert exc_info.value.code is None
-        assert exc_info.value.reason == "Command was killed."
+        assert (exc_info.value.code, exc_info.value.reason) == (None, "")
 
     @pytest.mark.parametrize(("process_error_type", "command_error_type"), [
         (ProcessError, CommandError),
@@ -204,15 +204,14 @@ class TestStartCommand:
     ) -> None:
         mock_kill_process.side_effect = process_error_type("Boom.")
         with start_command(self.SLOW_COMMAND) as process, \
-                raises_exactly(command_error_type, "Command execution error.") as exc_info:
+                raises_exactly(command_error_type, "Failed to kill command `sh`.") as exc_info:
             process.kill(timeout=self.WAIT_TIMEOUT)
 
         try:
             internal_process = process._process # noqa: SLF001
             mock_kill_process.assert_called_once_with(internal_process, timeout=self.WAIT_TIMEOUT)
-            assert exc_info.value.code is None
-            assert exc_info.value.reason == "Failed to kill command: `Boom.`."
-            assert exc_info.value.__cause__ is None
+            assert (exc_info.value.code, exc_info.value.reason) == (None, "")
+            assert exc_info.value.__cause__ is mock_kill_process.side_effect
 
             # The pipes are closed even when the kill fails.
             assert internal_process.stdout is not None and internal_process.stdout.closed

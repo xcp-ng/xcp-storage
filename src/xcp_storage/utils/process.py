@@ -78,6 +78,13 @@ def get_process_cmdline(pid: int) -> List[str]:
         logger.info("Unable to read command line of PID `%d` from `%s`: %s", pid, path, stringify_exception(e))
         return []
 
+def get_command_name(args: List[str]) -> str:
+    """
+    Return the executable name of the command `args` without its directory.
+    """
+
+    return Path(args[0]).name
+
 # ------------------------------------------------------------------------------
 
 # TODO(XCPNG-3032): Remove the quotes of `subprocess.Popen[Any]` in python 3.9 (not subscriptable before).
@@ -119,8 +126,30 @@ def kill_process(
 # ------------------------------------------------------------------------------
 
 class CommandError(Exception):
-    def __init__(self, code: Optional[int], cmd: str, reason: str) -> None:
-        super().__init__("Command execution error.")
+    """
+    A command failed.
+    `code` is its exit code (`None` when it gave none: not started, killed or not ended in time).
+    `cmd` its executable.
+    `reason` its standard error (empty when it gave none).
+
+    The message says it all, with the reason quoted.
+    """
+
+    def __init__(
+        self,
+        code: Optional[int],
+        cmd: str,
+        reason: str = "",
+        *,
+        message: Optional[str] = None
+    ) -> None:
+        if message is None:
+            message = f"Command `{cmd}` failed"
+            if code is not None:
+                message += f" (exit code {code})"
+            message += f": `{reason}`." if reason else "."
+        super().__init__(message)
+
         self.code = code
         self.cmd = cmd
         self.reason = reason
@@ -152,7 +181,6 @@ RunCommandResult = Union[str, CommandResult]
 
 def _create_failed_command_error(
     args: List[str],
-    exception: Exception,
     *,
     action: str,
     error_type: Type[CommandError] = CommandError
@@ -161,7 +189,8 @@ def _create_failed_command_error(
     Return an error of a command that could not be started or killed (`action`: `run`, `kill`...).
     """
 
-    return error_type(None, str(args), reason=f"Failed to {action} command: `{exception}`.")
+    command_name = get_command_name(args)
+    return error_type(None, command_name, message=f"Failed to {action} command `{command_name}`.")
 
 def _process_command_result(
     args: List[str],
@@ -179,7 +208,11 @@ def _process_command_result(
         stderr = result.stderr.strip()
         if not quiet:
             logger.error("Command `%s` exited with code %d: `%s`.", " ".join(args), result.ret_code, stderr)
-        raise CommandError(ret_code_callback(result.stdout, result.stderr, result.ret_code), str(args), reason=stderr)
+        raise CommandError(
+            ret_code_callback(result.stdout, result.stderr, result.ret_code),
+            get_command_name(args),
+            reason=stderr
+        )
     return result
 
 # ------------------------------------------------------------------------------
@@ -240,9 +273,14 @@ def run_internal_command(
             timeout=timeout
         )
     except subprocess.TimeoutExpired:
-        raise CommandTimeoutError(None, str(args), reason=f"Command did not end within {timeout} second(s).") from None
+        command_name = get_command_name(args)
+        raise CommandTimeoutError(
+            None,
+            command_name,
+            message=f"Command `{command_name}` did not end within {timeout} second(s)."
+        ) from None
     except Exception as e:
-        raise _create_failed_command_error(args, e, action="run") from e
+        raise _create_failed_command_error(args, action="run") from e
 
     result = _process_command_result(
         args,
@@ -370,9 +408,9 @@ class CommandProcess(contextlib.AbstractContextManager):
         try:
             kill_process(self._process, timeout=timeout)
         except ProcessTimeoutError as e:
-            raise _create_failed_command_error(self._args, e, action="kill", error_type=CommandTimeoutError) from None
+            raise _create_failed_command_error(self._args, action="kill", error_type=CommandTimeoutError) from e
         except ProcessError as e:
-            raise _create_failed_command_error(self._args, e, action="kill") from None
+            raise _create_failed_command_error(self._args, action="kill") from e
         finally:
             # Not read by `communicate`: a child of the command may still hold the pipes open.
             for file in (self._process.stdout, self._process.stderr):
@@ -386,7 +424,8 @@ class CommandProcess(contextlib.AbstractContextManager):
 
         self.wait()
         if self._output is None:
-            raise CommandError(None, str(self._args), reason="Command was killed.")
+            command_name = get_command_name(self._args)
+            raise CommandError(None, command_name, message=f"Command `{command_name}` was killed.")
 
         stdout, stderr = self._output
         return _process_command_result(
@@ -413,7 +452,7 @@ def start_command(
     try:
         process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
     except Exception as e:
-        raise _create_failed_command_error(args, e, action="run") from e
+        raise _create_failed_command_error(args, action="run") from e
 
     return CommandProcess(
         args,
