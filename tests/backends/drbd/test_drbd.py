@@ -15,7 +15,6 @@
 from enum import Enum
 import errno
 import json
-import os
 from pathlib import Path
 from unittest.mock import (
     MagicMock,
@@ -53,7 +52,12 @@ from xcp_storage.backends.drbd import (
     DrbdRole,
 )
 import xcp_storage.log as log
-from xcp_storage.utils.process import _create_failed_command_error, CommandError, CommandResult
+from xcp_storage.utils.process import (
+    _create_failed_command_error,
+    CommandError,
+    CommandResult,
+    get_command_name,
+)
 
 from xcp_storage.typing import (
     Any,
@@ -71,6 +75,12 @@ from xcp_storage.typing import (
 # Resource unknown to `drbdsetup`, and its answer.
 MISSING_RESOURCE_NAME: Final = "xcp-volume-frite"
 MISSING_RESOURCE_STDERR: Final = create_drbdsetup_no_such_resource_error(MISSING_RESOURCE_NAME)
+
+# Text of the error raised by the fixture `drbdsetup_not_found_error`, with its cause.
+DRBDSETUP_NOT_FOUND_MESSAGE: Final = (
+    f"Failed to run command `{get_command_name([_EXEC_PATH_DRBDSETUP])}`.\n"
+    f"  Caused by: {create_os_error(errno.ENOENT, _EXEC_PATH_DRBDSETUP)}"
+)
 
 # ------------------------------------------------------------------------------
 
@@ -199,13 +209,12 @@ class TestGetDrbdStatus:
             f"`{MISSING_RESOURCE_STDERR.strip()}` (exit code {DRBDSETUP_NO_SUCH_RESOURCE_EXIT_CODE})."
         ) in caplog.text
 
-    def test_command_not_found(
-        self, drbdsetup_not_found_error: CommandError, caplog: pytest.LogCaptureFixture
-    ) -> None:
+    @pytest.mark.usefixtures("drbdsetup_not_found_error")
+    def test_command_not_found(self, caplog: pytest.LogCaptureFixture) -> None:
         with caplog.at_level(log.INFO):
             assert _get_drbd_status(TEST_DRBD_RESOURCE_NAME) == {}
         assert (
-            f"Failed to get DRBD status of resource `{TEST_DRBD_RESOURCE_NAME}`: `{drbdsetup_not_found_error.reason}`."
+            f"Failed to get DRBD status of resource `{TEST_DRBD_RESOURCE_NAME}`: {DRBDSETUP_NOT_FOUND_MESSAGE}"
         ) in caplog.text
 
     @pytest.mark.parametrize("stdout", ["", "["])
@@ -215,13 +224,15 @@ class TestGetDrbdStatus:
         mock_run_command.return_value = CommandResult(stdout=stdout)
         with caplog.at_level(log.INFO):
             assert _get_drbd_status(TEST_DRBD_RESOURCE_NAME) == {}
-        assert f"Failed to read DRBD status of resource `{TEST_DRBD_RESOURCE_NAME}` as JSON" in caplog.text
+        assert f"Failed to read DRBD status of resource `{TEST_DRBD_RESOURCE_NAME}` as JSON: Expecting value" \
+            in caplog.text
 
     def test_empty_list(self, mock_run_command: MagicMock, caplog: pytest.LogCaptureFixture) -> None:
         mock_run_command.return_value = CommandResult(stdout="[]")
         with caplog.at_level(log.INFO):
             assert _get_drbd_status(TEST_DRBD_RESOURCE_NAME) == {}
-        assert "Failed to parse DRBD configuration" in caplog.text
+        assert "Failed to parse DRBD configuration, the JSON format may have changed: list index out of range" \
+            in caplog.text
 
 # ------------------------------------------------------------------------------
 
@@ -472,7 +483,7 @@ class TestGetDrbdLocalOpeners:
             assert Drbd.get_local_openers(TEST_DRBD_RESOURCE_NAME, 0) == []
         assert (
             f"Unable to read DRBD openers of volume `{TEST_DRBD_RESOURCE_NAME}/0` from `{openers_path}`: "
-            f"`{os.strerror(errno.ENOENT)}`."
+            f"{create_os_error(errno.ENOENT, openers_path)}"
         ) in caplog.text
 
 # ------------------------------------------------------------------------------
@@ -561,13 +572,12 @@ class TestIsDrbdPromotable:
 # ------------------------------------------------------------------------------
 
 class TestPromoteDrbd:
-    def test_command_not_found(
-        self, drbdsetup_not_found_error: CommandError, caplog: pytest.LogCaptureFixture
-    ) -> None:
+    @pytest.mark.usefixtures("drbdsetup_not_found_error")
+    def test_command_not_found(self, caplog: pytest.LogCaptureFixture) -> None:
         with caplog.at_level(log.INFO):
             assert not Drbd.promote(TEST_DRBD_RESOURCE_NAME)
         assert (
-            f"Failed to promote DRBD resource `{TEST_DRBD_RESOURCE_NAME}`: `{drbdsetup_not_found_error.reason}`."
+            f"Failed to promote DRBD resource `{TEST_DRBD_RESOURCE_NAME}`: {DRBDSETUP_NOT_FOUND_MESSAGE}"
         ) in caplog.text
 
     def test_primary_on_another_node(self, mock_run_command: MagicMock, caplog: pytest.LogCaptureFixture) -> None:
@@ -578,13 +588,12 @@ class TestPromoteDrbd:
         assert f"Failed to promote DRBD resource `{TEST_DRBD_RESOURCE_NAME}`: `{stderr}`." in caplog.text
 
 class TestDemoteDrbd:
-    def test_command_not_found(
-        self, drbdsetup_not_found_error: CommandError, caplog: pytest.LogCaptureFixture
-    ) -> None:
+    @pytest.mark.usefixtures("drbdsetup_not_found_error")
+    def test_command_not_found(self, caplog: pytest.LogCaptureFixture) -> None:
         with caplog.at_level(log.INFO):
             assert not Drbd.demote(TEST_DRBD_RESOURCE_NAME)
         assert (
-            f"Failed to demote DRBD resource `{TEST_DRBD_RESOURCE_NAME}`: `{drbdsetup_not_found_error.reason}`."
+            f"Failed to demote DRBD resource `{TEST_DRBD_RESOURCE_NAME}`: {DRBDSETUP_NOT_FOUND_MESSAGE}"
         ) in caplog.text
 
     def test_demote_drbd_open_on_another_node(

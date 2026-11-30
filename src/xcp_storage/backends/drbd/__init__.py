@@ -24,6 +24,7 @@ import re
 
 import xcp_storage.log as log
 from xcp_storage.utils.check import check_non_negative_int, check_regex_match, is_str_unsigned_integer
+from xcp_storage.utils.exception import stringify_exception
 from xcp_storage.utils.process import (
     CommandError,
     CommandResult,
@@ -153,10 +154,13 @@ def _handle_drbd_json_error() -> Iterator[None]:
         yield
     except KeyError as e:
         logger.exception(
-            "The key `%s` could not be found in the DRBD configuration. The JSON format may have changed.", e
+            "The key %s could not be found in the DRBD configuration. The JSON format may have changed.", e
         )
     except Exception as e:
-        logger.exception("Failed to parse DRBD configuration: `%s`. The JSON format may have changed.", e)
+        logger.exception(
+            "Failed to parse DRBD configuration, the JSON format may have changed: %s",
+            stringify_exception(e)
+        )
 
 # ------------------------------------------------------------------------------
 
@@ -175,13 +179,13 @@ def _get_drbd_status(resource_name: str) -> Dict[str, Any]:
             )
             return {}
     except CommandError as e:
-        logger.error("Failed to get DRBD status of resource `%s`: `%s`.", resource_name, e.reason)
+        logger.error("Failed to get DRBD status of resource `%s`: %s", resource_name, stringify_exception(e))
         return {}
 
     try:
         status = json.loads(stdout)
-    except Exception as e:
-        logger.error("Failed to read DRBD status of resource `%s` as JSON: `%s`.", resource_name, e)
+    except ValueError as e:
+        logger.error("Failed to read DRBD status of resource `%s` as JSON: %s", resource_name, stringify_exception(e))
         return {}
 
     with _handle_drbd_json_error():
@@ -309,8 +313,8 @@ class Drbd:
         except OSError as e:
             # The resource is probably available not on this node.
             logger.info(
-                "Unable to read DRBD openers of volume `%s/%d` from `%s`: `%s`.",
-                resource_name, volume_number, path, e.strerror
+                "Unable to read DRBD openers of volume `%s/%d` from `%s`: %s",
+                resource_name, volume_number, path, stringify_exception(e)
             )
             return []
 
@@ -416,13 +420,12 @@ class Drbd:
     def _change_role(resource_name: str, command: str, action: str) -> bool:
         # Succeeds if already in the role; a failure is logged.
         _check_drbd_resource_name(resource_name)
-        error_message = ""
         try:
             _stdout, stderr, ret_code = _run_drbdsetup_command(command, resource_name)
-            if not ret_code:
-                return True
-            error_message = stderr
         except CommandError as e:
-            error_message = e.reason
-        logger.error("Failed to %s DRBD resource `%s`: `%s`.", action, resource_name, error_message)
+            logger.error("Failed to %s DRBD resource `%s`: %s", action, resource_name, stringify_exception(e))
+            return False
+        if not ret_code:
+            return True
+        logger.error("Failed to %s DRBD resource `%s`: `%s`.", action, resource_name, stderr)
         return False
