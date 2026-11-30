@@ -12,7 +12,12 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-from xcp_storage.utils.exception import format_exception_traceback, stringify_exception
+import errno
+import os
+from pathlib import PurePath
+
+from tests.utils.exception import create_os_error
+from xcp_storage.utils.exception import _MAX_EXCEPTION_CHAIN_LENGTH, format_exception_traceback, stringify_exception
 
 from xcp_storage.typing import Final, override
 
@@ -65,3 +70,48 @@ class TestStringifyException:
 
     def test_no_message(self) -> None:
         assert stringify_exception(ValueError()) == "Exception of type `ValueError`."
+
+    def test_os_error(self) -> None:
+        # As `str` gives it: the errno and the path.
+        os_error = create_os_error(errno.ENOENT, "/x")
+        assert stringify_exception(os_error) == str(os_error)
+        assert str(os_error) == f"[Errno {errno.ENOENT}] {os.strerror(errno.ENOENT)}: '/x'"
+
+    def test_chained(self) -> None:
+        path = PurePath("/srv/x")
+        try:
+            try:
+                try:
+                    raise create_os_error(errno.EEXIST, path)
+                except OSError as e:
+                    raise RuntimeError(f"Unable to create `{path}`.") from e
+            except RuntimeError as e:
+                raise ValueError(MESSAGE) from e
+        except ValueError as e:
+            assert stringify_exception(e) == (
+                f"{MESSAGE}\n"
+                f"  Caused by: Unable to create `{path}`.\n"
+                f"  Caused by: [Errno {errno.EEXIST}] {os.strerror(errno.EEXIST)}: '{path}'"
+            )
+
+    def test_suppressed_context(self) -> None:
+        try:
+            try:
+                raise RuntimeError(CAUSE_MESSAGE)
+            except RuntimeError:
+                raise ValueError(MESSAGE) from None
+        except ValueError as e:
+            assert stringify_exception(e) == MESSAGE
+
+    def test_unprintable_cause(self) -> None:
+        error = RuntimeError(MESSAGE)
+        error.__cause__ = UnprintableError()
+        assert stringify_exception(error) == f"{MESSAGE}\n  Caused by: Exception of type `UnprintableError`."
+
+    def test_bounded(self) -> None:
+        error = RuntimeError(MESSAGE)
+        cause_error = ValueError(CAUSE_MESSAGE)
+        error.__cause__ = cause_error
+        cause_error.__cause__ = error
+        messages = [MESSAGE, CAUSE_MESSAGE] * (_MAX_EXCEPTION_CHAIN_LENGTH // 2)
+        assert stringify_exception(error) == "\n  Caused by: ".join(messages)
