@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from tests.utils.exception import raises_exactly
+from tests.utils.exception import create_os_error, raises_exactly
 from tests.utils.process import ProcFs
 import xcp_storage.log as log
 from xcp_storage.utils.math import KIB
@@ -86,7 +86,8 @@ class TestGetProcessCmdline:
             assert get_process_cmdline(self.PID) == []
 
         assert (
-            f"Unable to read command line of PID `{self.PID}` from `{cmdline_path}`: `{os.strerror(errno.ENOENT)}`."
+            f"Unable to read command line of PID `{self.PID}` from `{cmdline_path}`: "
+            f"{create_os_error(errno.ENOENT, cmdline_path)}"
         ) in caplog.text
 
 # ------------------------------------------------------------------------------
@@ -98,12 +99,11 @@ class TestKillProcess:
     def test_signal_failure(self) -> None:
         process = subprocess.Popen([EXEC_PATH_SH, "-c", "exec sleep 1000"])
         try:
-            strerror = os.strerror(errno.EPERM)
-            with patch.object(
-                process, "kill", autospec=True, side_effect=PermissionError(errno.EPERM, strerror)
-            ), raises_exactly(ProcessError, f"Unable to kill process `{process.pid}`: `{strerror}`.") as exc_info:
+            os_error = create_os_error(errno.EPERM)
+            with patch.object(process, "kill", autospec=True, side_effect=os_error), \
+                    raises_exactly(ProcessError, f"Unable to kill process `{process.pid}`.") as exc_info:
                 kill_process(process, timeout=self.TIMEOUT)
-            assert exc_info.value.__cause__ is None
+            assert exc_info.value.__cause__ is os_error
         finally:
             kill_process(process, timeout=self.TIMEOUT)
 

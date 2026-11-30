@@ -22,6 +22,7 @@ from types import TracebackType
 
 from xcp_storage.config.platform import PROC_DIR_PATH
 import xcp_storage.log as log
+from xcp_storage.utils.exception import stringify_exception
 
 from xcp_storage.typing import (
     Any,
@@ -74,7 +75,7 @@ def get_process_cmdline(pid: int) -> List[str]:
     try:
         return [arg.decode(errors="replace") for arg in path.read_bytes().split(b"\0") if arg]
     except OSError as e:
-        logger.info("Unable to read command line of PID `%d` from `%s`: `%s`.", pid, path, e.strerror)
+        logger.info("Unable to read command line of PID `%d` from `%s`: %s", pid, path, stringify_exception(e))
         return []
 
 # ------------------------------------------------------------------------------
@@ -110,7 +111,7 @@ def kill_process(
             process.join(timeout)
             has_ended = process.exitcode is not None
     except OSError as e:
-        raise ProcessError(f"Unable to kill process `{process.pid}`: `{e.strerror}`.") from None
+        raise ProcessError(f"Unable to kill process `{process.pid}`.") from e
 
     if not has_ended:
         raise ProcessTimeoutError(f"Process `{process.pid}` did not end after `SIGKILL`.")
