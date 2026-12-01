@@ -95,18 +95,15 @@ class TestRpcClientServer:
 
         assert not rpc_client.connected
 
-    def test_client_disconnected_on_error_response(self, rpc_client_factory: RpcClientFactory) -> None:
+    def test_connection_kept_on_error_response(self, rpc_client_factory: RpcClientFactory) -> None:
         rpc_client = rpc_client_factory()
         rpc_client.connect()
 
         with pytest.raises(JsonRpcResponseError, match="Method not found"):
             rpc_client.call("echo.unknown_method")
 
-        assert not rpc_client.connected
-
-        # The next call reconnects.
-        assert rpc_client.call("echo.echo", params={"message": "ok"}) == "ok"
         assert rpc_client.connected
+        assert rpc_client.call("echo.echo", params={"message": "ok"}) == "ok"
 
     @pytest.mark.parametrize("retry_on_disconnect", [True, False])
     def test_retry_call_on_socket_disconnect(

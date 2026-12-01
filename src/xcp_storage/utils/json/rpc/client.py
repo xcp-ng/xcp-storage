@@ -205,7 +205,7 @@ class JsonRpcClient(contextlib.AbstractContextManager):
 
             if json_response.error is None:
                 return json_response.result
-            raise JsonRpcResponseError.from_payload(json_response.error)
+            response_error = JsonRpcResponseError.from_payload(json_response.error)
         except (KeyboardInterrupt, SystemExit, SocketDisconnectedError, SocketTimeoutError):
             # Disconnect to prevent buffer corruption.
             self.disconnect()
@@ -215,6 +215,9 @@ class JsonRpcClient(contextlib.AbstractContextManager):
                 logger.error("Internal exception for JSON-RPC client: %s", stringify_exception(e))
             self.disconnect()
             raise
+
+        # A well-formed error response is a complete exchange, not an error of the client: the connection is kept.
+        raise response_error
 
     def _verify_sequence(self, seq: int) -> None:
         if self._seq != seq:
