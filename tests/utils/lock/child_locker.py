@@ -19,18 +19,19 @@ import signal
 
 import pytest
 
-from tests.utils.lock.lock_variant import (
-    DEFAULT_LOCK_ACQUIRE_TIMEOUT,
-    LockBackend,
-    LockFactory,
-    LockMode,
-)
+from tests.utils.lock.lock_variant import LockBackend, LockFactory, LockMode
 from xcp_storage.utils.contextlib import scoped_factory
 from xcp_storage.utils.process import kill_process
 
-from xcp_storage.typing import Callable, Iterator
+from xcp_storage.typing import Callable, Final, Iterator
 
 # ==============================================================================
+
+# Safety bound of a child locker startup that must happen:
+# the child process acquires a free lock, or one the test releases.
+_CHILD_LOCKER_STARTUP_TIMEOUT: Final = 10.0
+
+# ------------------------------------------------------------------------------
 
 class ChildLocker:
     """
@@ -47,7 +48,7 @@ class ChildLocker:
         )
         self._process.start()
 
-    def wait_for_startup(self, *, timeout: float = DEFAULT_LOCK_ACQUIRE_TIMEOUT) -> bool:
+    def wait_for_startup(self, *, timeout: float = _CHILD_LOCKER_STARTUP_TIMEOUT) -> bool:
         return self._startup_event.wait(timeout)
 
     def kill(self) -> None:
@@ -60,7 +61,8 @@ class ChildLocker:
         startup_event: "multiprocessing.synchronize.Event"
     ) -> None:
         lock = lock_factory() # Referenced until the end of this function: a deleted lock is released.
-        lock_mode.acquire(lock)
+        # Without limit: a test must release the lock or kill the child.
+        lock_mode.acquire(lock, timeout=None)
         startup_event.set()
         signal.pause()
 
