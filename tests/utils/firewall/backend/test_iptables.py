@@ -236,6 +236,34 @@ def run_port_command_side_effect_factory(
         return ""
     return impl
 
+def run_port_fail_command_side_effect_factory(
+    command: List[str],
+    *,
+    error: Optional[CommandError] = None,
+    has_port_rule: bool = False
+) -> Callable[P, RunCommandResult]:
+    default_side_effect: Callable[P, RunCommandResult] = run_port_command_side_effect_factory(
+        has_chain=False, has_port_rule=has_port_rule
+    )
+
+    def impl(*args: P.args, **kwargs: P.kwargs) -> RunCommandResult:
+        cmd_args = cast(List[str], args[0])
+        # Mock default side effect.
+        if cmd_args != command:
+            return default_side_effect(*args, **kwargs)
+        # Mock error.
+        if error is not None:
+            raise error
+        # Use 3 as default error, like described by iptables manual: incompatibility between kernel and user space.
+        return CommandResult(ret_code=3)
+    return impl
+
+# ------------------------------------------------------------------------------
+
+class TestIptablesFirewallBackend:
+    def test_create_backend(self) -> None:
+        assert type(_create_firewall_backend(FirewallBackendType.IPTABLES)) is IptablesFirewallBackend
+
 # ------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("spec", TEST_SPECS)
@@ -364,30 +392,6 @@ class TestIptablesTcpPort:
 
         mock_run_command.assert_has_calls(expected_calls)
         assert mock_run_command.call_count == len(expected_calls)
-
-# ------------------------------------------------------------------------------
-
-def run_port_fail_command_side_effect_factory(
-    command: List[str],
-    *,
-    error: Optional[CommandError] = None,
-    has_port_rule: bool = False
-) -> Callable[P, RunCommandResult]:
-    default_side_effect: Callable[P, RunCommandResult] = run_port_command_side_effect_factory(
-        has_chain=False, has_port_rule=has_port_rule
-    )
-
-    def impl(*args: P.args, **kwargs: P.kwargs) -> RunCommandResult:
-        cmd_args = cast(List[str], args[0])
-        # Mock default side effect.
-        if cmd_args != command:
-            return default_side_effect(*args, **kwargs)
-        # Mock error.
-        if error is not None:
-            raise error
-        # Use 3 as default error, like described by iptables manual: incompatibility between kernel and user space.
-        return CommandResult(ret_code=3)
-    return impl
 
 # ------------------------------------------------------------------------------
 
@@ -609,9 +613,3 @@ class TestAllowlistChain:
         assert exc_info.value.code == 2
         assert exc_info.value.__cause__ is cause_error
         assert mock_run_command.call_count == 2
-
-# ------------------------------------------------------------------------------
-
-class TestIptablesFirewallBackend:
-    def test_create_backend(self) -> None:
-        assert type(_create_firewall_backend(FirewallBackendType.IPTABLES)) is IptablesFirewallBackend
