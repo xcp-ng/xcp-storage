@@ -6,5 +6,6 @@ rules:
     paths:
       exclude:
         - src/xcp_storage/log.py
+        - /tests/log/test_log.py
     # Note: "from", "as", ... imports are also handled by semgrep with this simple pattern.
     pattern: "import logging"
