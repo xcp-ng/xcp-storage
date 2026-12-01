@@ -19,8 +19,10 @@ from types import TracebackType
 
 from xcp_storage.typing import (
     Final,
+    Iterator,
     List,
     Optional,
+    override,
     Type,
 )
 
@@ -46,6 +48,51 @@ _LOG_SYSLOG_FACILITY: Final = logging.handlers.SysLogHandler.LOG_LOCAL2
 _DEFAULT_LOGGER_NAME: Final = "core"
 
 # ------------------------------------------------------------------------------
+# Helpers to deal with multi-lines.
+# ------------------------------------------------------------------------------
+
+def _split_log_record_lines(
+    record: logging.LogRecord,
+    formatter: logging.Formatter
+) -> Iterator[logging.LogRecord]:
+    if record.exc_info and not record.exc_text:
+        record.exc_text = formatter.formatException(record.exc_info)
+
+    lines = record.getMessage().splitlines() or [""]
+    if record.exc_text:
+        lines += record.exc_text.splitlines()
+    if record.stack_info:
+        lines += formatter.formatStack(record.stack_info).splitlines()
+
+    for line in lines:
+        line_record = logging.makeLogRecord(record.__dict__)
+        line_record.msg = line
+        line_record.args = None
+        line_record.exc_info = None
+        line_record.exc_text = None
+        line_record.stack_info = None
+        yield line_record
+
+class _LineHandler(logging.Handler):
+    @override
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            assert self.formatter
+            line_records = list(_split_log_record_lines(record, self.formatter))
+        except Exception:
+            self.handleError(record)
+            return
+
+        for line_record in line_records:
+            super().emit(line_record)
+
+class _SyslogLineHandler(_LineHandler, logging.handlers.SysLogHandler):
+    pass
+
+class _StreamLineHandler(_LineHandler, logging.StreamHandler):
+    pass
+
+# ------------------------------------------------------------------------------
 
 def _configure_logger() -> None:
     _LOGGER.setLevel(_LOG_LEVEL)
@@ -53,13 +100,13 @@ def _configure_logger() -> None:
     handlers: List[logging.Handler] = []
 
     if _LOG_TO_JOURNAL:
-        handlers.append(logging.handlers.SysLogHandler(
+        handlers.append(_SyslogLineHandler(
             address="/dev/log",
             facility=_LOG_SYSLOG_FACILITY
         ))
 
     if _LOG_TO_STDERR:
-        handlers.append(logging.StreamHandler(sys.stderr))
+        handlers.append(_StreamLineHandler(sys.stderr))
 
     formatter = logging.Formatter("XCP-storage: [%(process)d] - %(name)s - %(levelname)s - %(message)s")
     for handler in handlers:
