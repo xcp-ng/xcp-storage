@@ -17,6 +17,7 @@ import ssl
 from types import TracebackType
 
 import xcp_storage.log as log
+from xcp_storage.utils.exception import stringify_exception
 from xcp_storage.utils.json import JsonDict, JsonList
 from xcp_storage.utils.json.rpc import (
     JsonRpcRequest,
@@ -211,7 +212,7 @@ class JsonRpcClient(contextlib.AbstractContextManager):
             raise
         except Exception as e:
             with contextlib.suppress(Exception):
-                logger.error("Internal exception for JSON-RPC client: `%s`.", e)
+                logger.error("Internal exception for JSON-RPC client: %s", stringify_exception(e))
             self.disconnect()
             raise
 

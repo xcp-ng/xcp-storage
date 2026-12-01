@@ -16,6 +16,7 @@ import asyncio
 import ssl
 
 import xcp_storage.log as log
+from xcp_storage.utils.exception import stringify_exception
 from xcp_storage.utils.json import JsonDict
 from xcp_storage.utils.json.rpc import (
     JsonRpcDispatcher,
@@ -83,15 +84,19 @@ class _JsonRpcServerImpl(TcpServer):
             logger.warning("Client connection of %s has been closed before request processing!", client)
             return False
         except ProtocolError as e:
-            error_message = str(e)
+            error_message = stringify_exception(e)
             seq = e.seq
         except asyncio.CancelledError:
             # TODO(XCPNG-3032): Workaround for python < 3.8, where `CancelledError` derives from `Exception`.
             raise
         except Exception as e:
-            error_message = str(e)
+            error_message = stringify_exception(e)
 
-        logger.error("Error on client %s before request processing: `%s`.", client, error_message)
+        logger.error(
+            "Error on client %s before request processing: %s",
+            client,
+            error_message
+        )
         await self._send_parse_error(client, self.normalize_seq(seq), error_message)
         return False
 
@@ -134,14 +139,14 @@ class _JsonRpcServerImpl(TcpServer):
             logger.info("Closing idle client %s: no request received for %ss.", client, self.client_idle_timeout)
             return False
         except ProtocolError as e:
-            error_message = str(e)
+            error_message = stringify_exception(e)
             seq = e.seq
             protocol_error = True
         except asyncio.CancelledError:
             # TODO(XCPNG-3032): Workaround for python < 3.8, where `CancelledError` derives from `Exception`.
             raise
         except Exception as e:
-            error_message = str(e)
+            error_message = stringify_exception(e)
 
         # 3. Send response.
         seq = self.normalize_seq(seq)
@@ -151,7 +156,11 @@ class _JsonRpcServerImpl(TcpServer):
                 logger.debug("Send client response to %s: %s with payload: `%r`.", client, response, response.payload)
             await self._protocol.send_packet_async(client.writer, response)
         else:
-            logger.error("Error on client %s during request processing: `%s`.", client, error_message)
+            logger.error(
+                "Error on client %s during request processing: %s",
+                client,
+                error_message
+            )
             await self._send_parse_error(client, seq, error_message)
 
         # No active request: we must mark client.
