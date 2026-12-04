@@ -12,33 +12,13 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-from pathlib import Path
-
 import pytest
 
-from tests.network.tls import (  # noqa: F401
-    client_ssl_context,
-    ssl_contexts,
-    tls_contexts,
-)
-from xcp_storage.network.socket import create_socket_pair, SocketPair
+import xcp_storage.log as log
 
-from xcp_storage.typing import Final, Iterator
+from xcp_storage.typing import List
 
 # ==============================================================================
 
-_SOCKET_PAIR_TIMEOUT: Final = 3.0
-
-@pytest.fixture
-def unix_socket_path(tmp_path: Path) -> Path:
-    """
-    Path of a unix socket, not created.
-    """
-
-    return tmp_path / "unix.sock"
-
-@pytest.fixture
-def socket_pair() -> Iterator[SocketPair]:
-    first, second = create_socket_pair(timeout=_SOCKET_PAIR_TIMEOUT)
-    with first, second:
-        yield first, second
+def get_log_error_messages(caplog: pytest.LogCaptureFixture) -> List[str]:
+    return [record.getMessage() for record in caplog.records if record.levelno >= log.ERROR]

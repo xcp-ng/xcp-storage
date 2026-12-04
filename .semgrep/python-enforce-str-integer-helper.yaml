@@ -1,0 +1,12 @@
+rules:
+  - id: python-enforce-str-integer-helper
+    languages: [python]
+    severity: WARNING
+    message: >-
+      Test whether a string is an integer with `is_str_unsigned_integer` or `is_str_integer` (sign allowed) from
+      `xcp_storage.utils.check`, not with `str.isdecimal`, `str.isdigit` or `str.isnumeric`: they accept other unicode
+      digits (Arabic-Indic, fullwidth, superscripts, fractions...).
+    pattern-either:
+      - pattern: "$OBJECT.isdecimal"
+      - pattern: "$OBJECT.isdigit"
+      - pattern: "$OBJECT.isnumeric"

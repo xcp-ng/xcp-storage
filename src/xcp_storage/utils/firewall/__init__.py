@@ -19,7 +19,7 @@ from xcp_storage.config.platform import (
     FirewallBackendType,
     XCP_STORAGE_RUNTIME_DIR_PATH,
 )
-from xcp_storage.utils.firewall.interface import FirewallBackend
+from xcp_storage.utils.firewall.interface import FirewallBackend, FirewallError
 from xcp_storage.utils.lock.file import FileLock
 
 from xcp_storage.typing import (
@@ -57,7 +57,10 @@ def _get_firewall_backend() -> FirewallBackend:
 
 @contextlib.contextmanager
 def _locked_firewall_backend() -> Iterator[FirewallBackend]:
-    _LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        _LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise FirewallError(f"Unable to create `{_LOCK_PATH.parent}`.") from e
     with FileLock(_LOCK_PATH):
         yield _get_firewall_backend()
 

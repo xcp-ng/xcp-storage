@@ -236,6 +236,34 @@ def run_port_command_side_effect_factory(
         return ""
     return impl
 
+def run_port_fail_command_side_effect_factory(
+    command: List[str],
+    *,
+    error: Optional[CommandError] = None,
+    has_port_rule: bool = False
+) -> Callable[P, RunCommandResult]:
+    default_side_effect: Callable[P, RunCommandResult] = run_port_command_side_effect_factory(
+        has_chain=False, has_port_rule=has_port_rule
+    )
+
+    def impl(*args: P.args, **kwargs: P.kwargs) -> RunCommandResult:
+        cmd_args = cast(List[str], args[0])
+        # Mock default side effect.
+        if cmd_args != command:
+            return default_side_effect(*args, **kwargs)
+        # Mock error.
+        if error is not None:
+            raise error
+        # Use 3 as default error, like described by iptables manual: incompatibility between kernel and user space.
+        return CommandResult(ret_code=3)
+    return impl
+
+# ------------------------------------------------------------------------------
+
+class TestIptablesFirewallBackend:
+    def test_create_backend(self) -> None:
+        assert type(_create_firewall_backend(FirewallBackendType.IPTABLES)) is IptablesFirewallBackend
+
 # ------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("spec", TEST_SPECS)
@@ -367,36 +395,12 @@ class TestIptablesTcpPort:
 
 # ------------------------------------------------------------------------------
 
-def run_port_fail_command_side_effect_factory(
-    command: List[str],
-    *,
-    error: Optional[CommandError] = None,
-    has_port_rule: bool = False
-) -> Callable[P, RunCommandResult]:
-    default_side_effect: Callable[P, RunCommandResult] = run_port_command_side_effect_factory(
-        has_chain=False, has_port_rule=has_port_rule
-    )
-
-    def impl(*args: P.args, **kwargs: P.kwargs) -> RunCommandResult:
-        cmd_args = cast(List[str], args[0])
-        # Mock default side effect.
-        if cmd_args != command:
-            return default_side_effect(*args, **kwargs)
-        # Mock error.
-        if error is not None:
-            raise error
-        # Use 3 as default error, like described by iptables manual: incompatibility between kernel and user space.
-        return CommandResult(ret_code=3)
-    return impl
-
-# ------------------------------------------------------------------------------
-
 @pytest.mark.parametrize("spec", TEST_SPECS)
 class TestIptablesTcpPortErrors:
     def test_open_port_create_chain_fatal_code(self, mock_run_command: MagicMock, spec: PortUpdateSpec) -> None:
         mock_run_command.side_effect = run_port_fail_command_side_effect_factory(get_has_chain_cmd())
 
-        with pytest.raises(IptablesError, match="Failed to test existence of iptables chain"):
+        with pytest.raises(IptablesError, match="Failed to set up iptables chain"):
             spec.update_tcp_port(open_port=True)
 
     def test_open_port_has_rule_fatal_code(self, mock_run_command: MagicMock, spec: PortUpdateSpec) -> None:
@@ -514,9 +518,13 @@ class TestAllowlistChain:
         assert mock_run_command.call_args_list == [self.LIST_CHAIN_CALL]
 
     def test_create_error(self, mock_run_command: MagicMock, chain_listing: List[CommandResult]) -> None:
-        mock_run_command.side_effect = [chain_listing[0], CommandError(1, "", reason="boom")]
-        with raises_exactly(IptablesError, f"Failed to create iptables allowlist chain `{ALLOWLIST_CHAIN}`: `boom`."):
+        cause_error = CommandError(1, "", reason="boom")
+        mock_run_command.side_effect = [chain_listing[0], cause_error]
+        with raises_exactly(
+            IptablesError, f"Failed to create iptables allowlist chain `{ALLOWLIST_CHAIN}`."
+        ) as exc_info:
             IptablesFirewallBackend().create_allowlist(ALLOWLIST_CHAIN)
+        assert exc_info.value.__cause__ is cause_error
 
     def test_create_invalid_chain(self, mock_run_command: MagicMock) -> None:
         with raises_exactly(ValueError, f"Invalid iptables chain name: `{_MAIN_FIREWALL_INPUT_CHAIN}`."):
@@ -580,29 +588,28 @@ class TestAllowlistChain:
         assert iptables_restore_rules == [self.get_allowlist_chain_restore_rules(ALLOWLIST_ADDRESSES, chain)]
 
     def test_update_read_fatal_code(self, mock_run_command: MagicMock) -> None:
-        mock_run_command.return_value = CommandResult(stderr="boom", ret_code=3)
-        with raises_exactly(IptablesError, f"Failed to read iptables chain `{ALLOWLIST_CHAIN}`: `boom`.") as exc_info:
+        mock_run_command.return_value = CommandResult(stderr="boom\n", ret_code=3)
+        with raises_exactly(IptablesError, f"Failed to read iptables chain `{ALLOWLIST_CHAIN}`.") as exc_info:
             IptablesFirewallBackend().update_allowlist(ALLOWLIST_CHAIN, ALLOWLIST_ADDRESSES)
         assert exc_info.value.code == 3
+        assert str(exc_info.value.__cause__) == "Command `iptables` failed (exit code 3): `boom`."
 
     def test_update_read_command_error(self, mock_run_command: MagicMock) -> None:
-        mock_run_command.side_effect = CommandError(3, "", reason="boom")
-        with raises_exactly(IptablesError, f"Failed to read iptables chain `{ALLOWLIST_CHAIN}`: `boom`.") as exc_info:
+        cause_error = CommandError(3, "", reason="boom")
+        mock_run_command.side_effect = cause_error
+        with raises_exactly(IptablesError, f"Failed to read iptables chain `{ALLOWLIST_CHAIN}`.") as exc_info:
             IptablesFirewallBackend().update_allowlist(ALLOWLIST_CHAIN, ALLOWLIST_ADDRESSES)
         assert exc_info.value.code == 3
+        assert exc_info.value.__cause__ is cause_error
 
     def test_restore_error(self, mock_run_command: MagicMock, chain_listing: List[CommandResult]) -> None:
         # Nothing saved.
-        mock_run_command.side_effect = [chain_listing[0], CommandError(2, "", reason="boom")]
+        cause_error = CommandError(2, "", reason="boom")
+        mock_run_command.side_effect = [chain_listing[0], cause_error]
         with raises_exactly(
-            IptablesError, f"Failed to update iptables allowlist chain `{ALLOWLIST_CHAIN}`: `boom`."
+            IptablesError, f"Failed to update iptables allowlist chain `{ALLOWLIST_CHAIN}`."
         ) as exc_info:
             IptablesFirewallBackend().update_allowlist(ALLOWLIST_CHAIN, ALLOWLIST_ADDRESSES)
         assert exc_info.value.code == 2
+        assert exc_info.value.__cause__ is cause_error
         assert mock_run_command.call_count == 2
-
-# ------------------------------------------------------------------------------
-
-class TestIptablesFirewallBackend:
-    def test_create_backend(self) -> None:
-        assert type(_create_firewall_backend(FirewallBackendType.IPTABLES)) is IptablesFirewallBackend

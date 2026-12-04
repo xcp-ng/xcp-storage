@@ -19,7 +19,7 @@ from xcp_storage.config.platform import DEFAULT_FIREWALL_INPUT_CHAIN
 from xcp_storage.utils.check import check_ipv4_address, check_regex_match
 from xcp_storage.utils.file import create_temporary_directory
 from xcp_storage.utils.firewall.interface import FirewallBackend, FirewallError
-from xcp_storage.utils.process import CommandError, CommandResult, run_command
+from xcp_storage.utils.process import CommandError, CommandResult, get_command_name, run_command
 
 from xcp_storage.typing import (
     Final,
@@ -57,7 +57,7 @@ def _save_iptables_changes() -> None:
     try:
         run_command([_EXEC_PATH_SERVICE, "iptables", "save"], expected_ret_code=0)
     except CommandError as e:
-        raise IptablesError(f"Failed to save iptables changes: `{e.reason}`.", e.code) from None
+        raise IptablesError("Failed to save iptables changes.", e.code) from e
 
 # ------------------------------------------------------------------------------
 
@@ -65,7 +65,11 @@ def _run_iptables_command(flag: str, rule: List[str]) -> None:
     run_command([_EXEC_PATH_IPTABLES, flag] + rule, expected_ret_code=0)
 
 def _try_iptables_command(flag: str, rule: List[str]) -> CommandResult:
-    return run_command([_EXEC_PATH_IPTABLES, flag] + rule, simple=False)
+    args = [_EXEC_PATH_IPTABLES, flag] + rule
+    result = run_command(args, simple=False)
+    if _is_fatal_iptables_code(result.ret_code):
+        raise CommandError(result.ret_code, get_command_name(args), result.stderr.strip())
+    return result
 
 # ------------------------------------------------------------------------------
 
@@ -85,22 +89,17 @@ def _check_iptables_chain_name(chain: str) -> None:
 
 def _get_iptables_chain_rules(chain: str) -> Optional[List[str]]:
     # Rules of the chain `chain` as printed by `iptables -S` (`-A <chain> ...`), `None` if it does not exist.
-    code: Optional[int]
     try:
-        stdout, reason, code = _try_iptables_command("-S", [chain])
-        if not _is_fatal_iptables_code(code):
-            return None if code else [line for line in stdout.splitlines() if line.startswith("-A ")]
+        stdout, _stderr, code = _try_iptables_command("-S", [chain])
     except CommandError as e:
-        reason, code = e.reason, e.code
-    raise IptablesError(f"Failed to read iptables chain `{chain}`: `{reason}`.", code)
+        raise IptablesError(f"Failed to read iptables chain `{chain}`.", e.code) from e
+    return None if code else [line for line in stdout.splitlines() if line.startswith("-A ")]
 
 # ------------------------------------------------------------------------------
 
 def _ensure_iptables_input_chain_exists(chain: str) -> bool:
     try:
-        _stdout, stderr, ret_code = _try_iptables_command("-N", [chain])
-        if _is_fatal_iptables_code(ret_code):
-            raise IptablesError(f"Failed to test existence of iptables chain `{chain}`: `{stderr}`.", ret_code)
+        _stdout, _stderr, ret_code = _try_iptables_command("-N", [chain])
         updated = not ret_code
 
         return_rule = [chain, "-j", "RETURN"]
@@ -113,20 +112,17 @@ def _ensure_iptables_input_chain_exists(chain: str) -> bool:
             _run_iptables_command("-I", jump_rule)
             updated = True
     except CommandError as e:
-        raise IptablesError(f"Failed to set up iptables chain `{chain}`: `{e.reason}`.", e.code) from None
+        raise IptablesError(f"Failed to set up iptables chain `{chain}`.", e.code) from e
     return updated
 
 # ------------------------------------------------------------------------------
 
 def _has_iptables_rule(rule: List[str]) -> bool:
-    code: Optional[int]
     try:
-        _stdout, reason, code = _try_iptables_command("-C", rule)
-        if not _is_fatal_iptables_code(code):
-            return not code
+        _stdout, _stderr, code = _try_iptables_command("-C", rule)
     except CommandError as e:
-        reason, code = e.reason, e.code
-    raise IptablesError(f"Failed to test existence of iptables rule `{rule}`: `{reason}`.", code)
+        raise IptablesError(f"Failed to test existence of iptables rule `{rule}`.", e.code) from e
+    return not code
 
 # ------------------------------------------------------------------------------
 
@@ -178,16 +174,12 @@ def _update_iptables_ports(
         try:
             _run_iptables_command("-I", rule)
         except CommandError as e:
-            raise IptablesError(
-                f"Failed to open {protocol.upper()} port(s): `{e.reason}`.", e.code
-            ) from None
+            raise IptablesError(f"Failed to open {protocol.upper()} port(s) `{str_ports}`.", e.code) from e
     else:
         try:
             _run_iptables_command("-D", rule)
         except CommandError as e:
-            raise IptablesError(
-                f"Failed to close {protocol.upper()} port(s): `{e.reason}`.", e.code
-            ) from None
+            raise IptablesError(f"Failed to close {protocol.upper()} port(s) `{str_ports}`.", e.code) from e
 
     # 3. Save.
     _save_iptables_changes()
@@ -243,7 +235,7 @@ class IptablesFirewallBackend(FirewallBackend):
         try:
             _run_iptables_command("-N", [name])
         except CommandError as e:
-            raise IptablesError(f"Failed to create iptables allowlist chain `{name}`: `{e.reason}`.", e.code) from None
+            raise IptablesError(f"Failed to create iptables allowlist chain `{name}`.", e.code) from e
 
         _save_iptables_changes()
 
@@ -275,8 +267,6 @@ class IptablesFirewallBackend(FirewallBackend):
             try:
                 run_command([_EXEC_PATH_IPTABLES_RESTORE, "--noflush", str(rules_path)], expected_ret_code=0)
             except CommandError as e:
-                raise IptablesError(
-                    f"Failed to update iptables allowlist chain `{name}`: `{e.reason}`.", e.code
-                ) from None
+                raise IptablesError(f"Failed to update iptables allowlist chain `{name}`.", e.code) from e
 
         _save_iptables_changes()

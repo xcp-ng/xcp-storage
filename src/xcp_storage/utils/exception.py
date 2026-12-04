@@ -12,13 +12,57 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import traceback
+
+from xcp_storage.typing import Final, List, Optional
+
 # ==============================================================================
 
-def stringify_exception(exception: Exception) -> str:
+_MAX_EXCEPTION_CHAIN_LENGTH: Final = 16
+
+_EXCEPTION_CAUSE_PREFIX: Final = "\n  Caused by: "
+
+# ------------------------------------------------------------------------------
+
+def _get_exception_message(exception: BaseException) -> str:
     try:
-        return str(exception)
+        message = str(exception)
     except Exception:
+        message = ""
+
+    if not message:
         try:
-            return f"Exception of type `{exception.__class__.__name__}`."
+            message = f"Exception of type `{exception.__class__.__name__}`."
         except Exception:
-            return "Unknown Exception."
+            message = "Unknown Exception."
+
+    return message
+
+def _get_exception_chain(exception: BaseException) -> List[BaseException]:
+    chain: List[BaseException] = []
+    current_exception: Optional[BaseException] = exception
+    while current_exception is not None and len(chain) < _MAX_EXCEPTION_CHAIN_LENGTH:
+        chain.append(current_exception)
+        try:
+            current_exception = current_exception.__cause__
+        except Exception:
+            break
+    return chain
+
+# ------------------------------------------------------------------------------
+
+def format_exception_traceback(exception: BaseException) -> str:
+    """
+    Return the traceback of `exception` as printed by the interpreter.
+    """
+
+    # TODO(XCPNG-3032): Pass only `exception` in python 3.10.
+    return "".join(traceback.format_exception(type(exception), exception, exception.__traceback__))
+
+def stringify_exception(exception: BaseException) -> str:
+    """
+    Return the message of `exception`, then the one of each of its causes on its own line.
+    Exception type is written when it has none or cannot be printed.
+    """
+
+    return _EXCEPTION_CAUSE_PREFIX.join(_get_exception_message(e) for e in _get_exception_chain(exception))

@@ -407,6 +407,8 @@ class TestMutualExclusion:
 # ------------------------------------------------------------------------------
 
 class TestLockBetweenProcesses:
+    CHILD_LOCKER_MINIMAL_BLOCKED_DURATION: Final = 0.5
+
     @over_lock_modes
     def test_lock_held_by_another_process(
         self,
@@ -442,7 +444,8 @@ class TestLockBetweenProcesses:
         lock.acquire()
 
         child_locker = child_locker_factory(LockMode.EXCLUSIVE)
-        assert not child_locker.wait_for_startup()
+        # Ensure the lock is blocked for a minimal reasonable duration.
+        assert not child_locker.wait_for_startup(timeout=self.CHILD_LOCKER_MINIMAL_BLOCKED_DURATION)
 
         lock.release()
         assert child_locker.wait_for_startup()

@@ -17,10 +17,7 @@ import ssl
 from types import TracebackType
 
 import xcp_storage.log as log
-from xcp_storage.network.protocol import Protocol, ProtocolError
-from xcp_storage.network.protocol.xcp import XcpProtocol
-from xcp_storage.network.socket import SocketDisconnectedError, SocketTimeoutError
-from xcp_storage.network.tcp_client import TcpClient
+from xcp_storage.utils.exception import stringify_exception
 from xcp_storage.utils.json import JsonDict, JsonList
 from xcp_storage.utils.json.rpc import (
     JsonRpcRequest,
@@ -28,6 +25,10 @@ from xcp_storage.utils.json.rpc import (
     JsonRpcResponseError,
     JsonValue,
 )
+from xcp_storage.utils.network.protocol import Protocol, ProtocolError
+from xcp_storage.utils.network.protocol.xcp import XcpProtocol
+from xcp_storage.utils.network.socket import SocketDisconnectedError, SocketTimeoutError
+from xcp_storage.utils.network.tcp_client import TcpClient
 from xcp_storage.utils.time import Timer
 
 from xcp_storage.typing import (
@@ -204,16 +205,19 @@ class JsonRpcClient(contextlib.AbstractContextManager):
 
             if json_response.error is None:
                 return json_response.result
-            raise JsonRpcResponseError.from_payload(json_response.error)
+            response_error = JsonRpcResponseError.from_payload(json_response.error)
         except (KeyboardInterrupt, SystemExit, SocketDisconnectedError, SocketTimeoutError):
             # Disconnect to prevent buffer corruption.
             self.disconnect()
             raise
         except Exception as e:
             with contextlib.suppress(Exception):
-                logger.error("Internal exception for JSON-RPC client: `%s`.", e)
+                logger.error("Internal exception for JSON-RPC client: %s", stringify_exception(e))
             self.disconnect()
             raise
+
+        # A well-formed error response is a complete exchange, not an error of the client: the connection is kept.
+        raise response_error
 
     def _verify_sequence(self, seq: int) -> None:
         if self._seq != seq:

@@ -111,3 +111,11 @@ class TestFirewall:
         lock = FileLock(firewall_lock_path)
         assert lock.try_acquire()
         lock.release()
+
+    def test_lock_directory_not_created(self, firewall_lock_path: Path, mock_firewall_backend: MagicMock) -> None:
+        # Create a file in place of the directory of the lock.
+        firewall_lock_path.parent.write_text("")
+        with raises_exactly(FirewallError, f"Unable to create `{firewall_lock_path.parent}`.") as exc_info:
+            update_firewall_allowlist(self.ALLOWLIST, self.ADDRESSES)
+        assert isinstance(exc_info.value.__cause__, FileExistsError)
+        mock_firewall_backend.update_allowlist.assert_not_called()

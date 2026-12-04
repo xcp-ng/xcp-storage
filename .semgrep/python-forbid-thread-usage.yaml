@@ -1,0 +1,15 @@
+rules:
+  - id: python-forbid-thread-usage
+    languages: [python]
+    severity: WARNING
+    message: "Start threads with `ThreadGroup` from `xcp_storage.utils.thread`, not directly with `threading` or `concurrent.futures`."
+    paths:
+      exclude:
+        - /src/xcp_storage/utils/thread.py
+    pattern-either:
+      - pattern: "threading.Thread(...)"
+      - pattern: "threading.Timer(...)"
+      - pattern: |
+          class $CLASS(..., threading.Thread, ...):
+              ...
+      - pattern: "concurrent.futures.ThreadPoolExecutor(...)"

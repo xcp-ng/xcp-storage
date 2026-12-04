@@ -21,8 +21,8 @@ import threading
 import time
 
 import xcp_storage.log as log
-from xcp_storage.network.socket import create_tcp_server_sock, Socket
 from xcp_storage.utils.asyncio import cancel_event_loop_tasks, close_stream_writer
+from xcp_storage.utils.network.socket import create_tcp_server_sock, Socket
 
 from xcp_storage.typing import (
     Any,
@@ -149,7 +149,6 @@ class TcpServer(ABC):
 
         self._startup_event.clear()
         self._shutdown_event.clear()
-        self._started = False
         self._running = True
 
         old_event_loop = None
@@ -194,10 +193,11 @@ class TcpServer(ABC):
         except KeyboardInterrupt:
             logger.info("Closing server because break signal has been received...")
         finally:
-            # Always unblock `wait_for_startup`, even if the startup failed.
-            # Useful in case of exception or keyboard interrupt.
-            self._started = False
-            self._startup_event.set()
+            if self._started:
+                self._started = False
+                self._startup_event.clear()
+            else:
+                self._startup_event.set()
 
             if self._server:
                 self._server.close()

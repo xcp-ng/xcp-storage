@@ -13,10 +13,11 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 import contextlib
+import os
 
 import pytest
 
-from xcp_storage.typing import Iterator, Type, TypeVar
+from xcp_storage.typing import Iterator, Optional, StrPath, Type, TypeVar
 
 ExceptionT = TypeVar("ExceptionT", bound=BaseException)
 
@@ -31,3 +32,11 @@ def raises_exactly(exception_class: Type[ExceptionT], message: str) -> Iterator[
     with pytest.raises(exception_class) as exc_info:
         yield exc_info
     assert str(exc_info.value) == message, f"Message {str(exc_info.value)!r} is not {message!r}."
+
+def create_os_error(code: int, path: Optional[StrPath] = None) -> OSError:
+    """
+    Return the `OSError` of errno `code` as the OS raises it: the message of `os.strerror`, the builtin subclass of
+    the errno (`FileNotFoundError` for `ENOENT`...), `path` as its `filename` if given, as text.
+    """
+
+    return OSError(code, os.strerror(code), None if path is None else os.fspath(path))
